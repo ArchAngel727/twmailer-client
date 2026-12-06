@@ -1,7 +1,6 @@
 #include <algorithm>
 #include <arpa/inet.h>
-#include <cctype>
-#include <csignal>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -14,10 +13,11 @@
 #include <string>
 #include <sys/socket.h>
 #include <sys/types.h>
+#include <termios.h>
 #include <unistd.h>
 #include <vector>
 
-volatile sig_atomic_t is_running = 1;
+std::atomic<bool> is_running{true};
 
 int send_str(int fd, const std::string &str) {
   std::string out = str;
@@ -53,6 +53,7 @@ void send_izuner(int client_socket_fd) {
 
   if (!file.is_open()) {
     std::println(std::cerr, "Failed to open file `izuner`");
+    close(client_socket_fd);
     exit(EXIT_FAILURE);
   }
 
@@ -67,21 +68,9 @@ void send_izuner(int client_socket_fd) {
   file.close();
 }
 
+namespace Command {
 int handle_send_request(int fd) {
-  std::string msg, sender, receiver, subject, message;
-
-  std::print("Enter sender: ");
-  getline(std::cin, sender);
-
-  if (sender.empty()) {
-    std::println(std::cerr, "Sender cannot be empty");
-    return EXIT_FAILURE;
-  }
-
-  if (sender.length() > 8) {
-    std::println(std::cerr, "Username length is limited to 8 characters");
-    return EXIT_FAILURE;
-  }
+  std::string msg, receiver, subject, message;
 
   std::print("Enter receiver: ");
   getline(std::cin, receiver);
@@ -122,8 +111,6 @@ int handle_send_request(int fd) {
   }
 
   msg.append("SEND\n");
-  msg.append(sender);
-  msg.push_back('\n');
   msg.append(receiver);
   msg.push_back('\n');
   msg.append(subject);
@@ -137,22 +124,6 @@ int handle_send_request(int fd) {
 
 int handle_list_request(int client_fd) {
   std::string msg = "LIST\n";
-  std::string user;
-
-  getline(std::cin, user);
-
-  if (user.empty()) {
-    std::println(std::cerr, "Receiver cannot be empty");
-    return EXIT_FAILURE;
-  }
-
-  if (user.length() > 8) {
-    std::println(std::cerr, "Username length is limited to 8 characters");
-    return EXIT_FAILURE;
-  }
-
-  msg.append(user);
-  msg.push_back('\n');
 
   send_str(client_fd, msg);
 
@@ -165,57 +136,9 @@ void handle_quit_request(int client_fd) {
   is_running = false;
 }
 
-std::vector<std::string> split_string(const std::string &str) {
-  std::vector<std::string> out;
-  std::istringstream iss(str);
-  std::string line;
-
-  while (std::getline(iss, line)) {
-    out.push_back(std::move(line));
-  }
-
-  return out;
-}
-
-void get_response(int fd) {
-  char buf[4096];
-
-  // NOTE: Loop till you get the exit line
-  ssize_t n = recv(fd, buf, sizeof(buf), 0);
-
-  if (n == -1) {
-    std::perror("recv");
-    return;
-  }
-
-  if (n == 0) {
-    std::println("Server closed the connection");
-    is_running = false;
-    return;
-  }
-
-  auto lines = split_string(std::string(buf, static_cast<size_t>(n)));
-
-  for (auto &line : lines) {
-    std::println("{}", line);
-  }
-}
-
 int handle_read_request(int fd) {
   auto msg = std::string("READ\n");
-  std::string user, num;
-
-  getline(std::cin, user);
-
-  if (user.empty()) {
-    std::println(std::cerr, "Receiver cannot be empty");
-    return EXIT_FAILURE;
-  }
-
-  if (user.length() > 8) {
-    std::println(std::cerr, "Username length is limited to 8 characters");
-    return EXIT_FAILURE;
-  }
+  std::string num;
 
   getline(std::cin, num);
 
@@ -224,8 +147,6 @@ int handle_read_request(int fd) {
     return EXIT_FAILURE;
   }
 
-  msg.append(user);
-  msg.push_back('\n');
   msg.append(num);
 
   send_str(fd, msg);
@@ -265,47 +186,128 @@ int handle_del_request(int fd) {
   return EXIT_SUCCESS;
 }
 
+int handle_login_request(int fd) {
+  std::string msg, username, password;
+
+  std::print("Enter username: ");
+  getline(std::cin, username);
+
+  if (username.empty()) {
+    std::println(std::cerr, "Username cannot be empty");
+    return EXIT_FAILURE;
+  }
+
+  if (username.length() > 8) {
+    std::println(std::cerr, "Username length is limited to 8 characters");
+    return EXIT_FAILURE;
+  }
+
+  std::print("Enter password: ");
+  std::fflush(stdout);
+
+  termios original{};
+
+  bool is_tty = isatty(STDIN_FILENO) && tcgetattr(STDIN_FILENO, &original) == 0;
+
+  // NOTE: Check if fd is tty and check fd == 0 (stdin)
+  if (is_tty) {
+    termios no_echo = original;
+    no_echo.c_lflag &= ~static_cast<tcflag_t>(ECHO);
+    tcsetattr(STDIN_FILENO, TCSANOW, &no_echo);
+  }
+
+  std::getline(std::cin, password);
+
+  if (is_tty) {
+    tcsetattr(STDIN_FILENO, TCSANOW, &original);
+
+    // NOTE: Return gets consumed so we add a new one to stdout
+    std::println("");
+  }
+
+  msg.append("LOGIN");
+  msg.push_back('\n');
+  msg.append(username);
+  msg.push_back('\n');
+  msg.append(password);
+
+  send_str(fd, msg);
+
+  return EXIT_SUCCESS;
+}
+} // namespace Command
+
+std::vector<std::string> split_string(const std::string &str) {
+  std::vector<std::string> out;
+  std::istringstream iss(str);
+  std::string line;
+
+  while (std::getline(iss, line)) {
+    out.push_back(std::move(line));
+  }
+
+  return out;
+}
+
+void get_response(int fd) {
+  char buf[4096];
+
+  // NOTE: Loop till you get the exit line
+  ssize_t n = recv(fd, buf, sizeof(buf), 0);
+
+  if (n == -1) {
+    std::perror("recv");
+    return;
+  }
+
+  if (n == 0) {
+    std::println("Server closed the connection");
+    is_running = false;
+    return;
+  }
+
+  auto lines = split_string(std::string(buf, static_cast<size_t>(n)));
+
+  for (auto &line : lines) {
+    std::println("{}", line);
+  }
+}
+
 void get_command(int fd) {
   std::string line;
 
   while (std::getline(std::cin, line)) {
-    std::transform(line.cbegin(), line.cend(), line.begin(),
-                   [](char c) { return std::tolower(c); });
+    std::ranges::transform(line, line.begin(), [](char c) {
+      if (c >= 'A' && c <= 'Z') {
+        return static_cast<char>(c - 'A' + 'a');
+      } else {
+        return c;
+      }
+    });
 
-    switch (line.c_str()[0]) {
-    case 's':
-      handle_send_request(fd);
+    if (line == "send") {
+      Command::handle_send_request(fd);
       get_response(fd);
-      break;
-
-    case 'l':
-      handle_list_request(fd);
+    } else if (line == "list") {
+      Command::handle_list_request(fd);
       get_response(fd);
-      break;
-
-    case 'r':
-      handle_read_request(fd);
+    } else if (line == "read") {
+      Command::handle_read_request(fd);
       get_response(fd);
-      break;
-
-    case 'd':
-      handle_del_request(fd);
+    } else if (line == "del") {
+      Command::handle_del_request(fd);
       get_response(fd);
-      break;
-
-    case 'q':
-      handle_quit_request(fd);
-      return;
-
-    default:
-      send_str(fd, line);
-      get_response(fd);
-      break;
+    } else if (line == "quit") {
+      Command::handle_quit_request(fd);
+    } else if (line == "login") {
+      Command::handle_login_request(fd);
     }
 
-    if (std::cin.eof()) {
-      is_running = false;
-    }
+    return;
+  }
+
+  if (std::cin.eof()) {
+    is_running = false;
   }
 }
 
