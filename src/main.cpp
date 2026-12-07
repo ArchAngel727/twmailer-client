@@ -301,6 +301,7 @@ void get_command(int fd) {
       Command::handle_quit_request(fd);
     } else if (line == "login") {
       Command::handle_login_request(fd);
+      get_response(fd);
     }
 
     return;
