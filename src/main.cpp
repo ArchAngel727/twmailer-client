@@ -211,6 +211,16 @@ int handle_login_request(int fd) {
     std::println("");
   }
 
+  if (password.empty()) {
+    std::println(std::cerr, "Password cannot be empty");
+    return EXIT_FAILURE;
+  }
+
+  if (password.length() < 4) {
+    std::println(std::cerr, "Passsword too short");
+    return EXIT_FAILURE;
+  }
+
   msg.append("LOGIN");
   msg.push_back('\n');
   msg.append(username);
@@ -272,22 +282,27 @@ void get_command(int fd) {
     });
 
     if (line == "send") {
-      Command::handle_send_request(fd);
-      get_response(fd);
+      if (!Command::handle_send_request(fd)) {
+        get_response(fd);
+      }
     } else if (line == "list") {
-      Command::handle_list_request(fd);
-      get_response(fd);
+      if (!Command::handle_list_request(fd)) {
+        get_response(fd);
+      }
     } else if (line == "read") {
-      Command::handle_read_request(fd);
-      get_response(fd);
+      if (!Command::handle_read_request(fd)) {
+        get_response(fd);
+      }
     } else if (line == "del") {
-      Command::handle_del_request(fd);
-      get_response(fd);
+      if (!Command::handle_del_request(fd)) {
+        get_response(fd);
+      }
     } else if (line == "quit") {
       Command::handle_quit_request(fd);
     } else if (line == "login") {
-      Command::handle_login_request(fd);
-      get_response(fd);
+      if (!Command::handle_login_request(fd)) {
+        get_response(fd);
+      }
     }
 
     return;
