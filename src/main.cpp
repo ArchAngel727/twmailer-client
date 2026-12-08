@@ -156,19 +156,7 @@ int handle_read_request(int fd) {
 
 int handle_del_request(int fd) {
   auto msg = std::string("DEL\n");
-  std::string user, num;
-
-  getline(std::cin, user);
-
-  if (user.empty()) {
-    std::println(std::cerr, "Receiver cannot be empty");
-    return EXIT_FAILURE;
-  }
-
-  if (user.length() > 8) {
-    std::println(std::cerr, "Username length is limited to 8 characters");
-    return EXIT_FAILURE;
-  }
+  std::string num;
 
   getline(std::cin, num);
 
@@ -177,8 +165,6 @@ int handle_del_request(int fd) {
     return EXIT_FAILURE;
   }
 
-  msg.append(user);
-  msg.push_back('\n');
   msg.append(num);
 
   send_str(fd, msg);
